@@ -650,3 +650,62 @@ def test_reject_double_reschedule(capsys):
     assert result_double_reschedule == [("2026-10-10", "rescheduled"), ("2026-10-17", "scheduled")]
 
     connection.close()
+
+
+@pytest.mark.parametrize("lesson_state", ["completed", "canceled"])
+def test_reject_reschedule_non_scheduled_lesson(capsys, lesson_state):
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute(
+        """
+        UPDATE lessons
+        SET lesson_state = ?
+        WHERE lesson_id = ?
+        """,
+        (lesson_state, 1)
+    )
+    connection.commit()
+
+    cursor.execute(
+        """
+        SELECT lesson_state
+        FROM lessons
+        WHERE lesson_id = ?
+        """,
+        (1,)
+    )
+    capsys.readouterr()
+
+    result_change_lesson_state = cursor.fetchall()
+    assert result_change_lesson_state == [(lesson_state,)]
+
+    execute_reschedule(1, "2026-10-17", 1, 1, 1)
+    captured = capsys.readouterr()
+    assert (f"Error: lesson cannot be rescheduled because its state is {lesson_state}" in captured.out)
+
+    cursor.execute(
+        """
+        SELECT lesson_state
+        FROM lessons
+        WHERE lesson_id = ?
+        """,
+        (1,)
+    )
+
+    original_state = cursor.fetchone()
+    assert original_state == (lesson_state, )
+
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM lessons
+        WHERE rescheduled_from_lesson_id = ?
+        """,
+        (1,)
+    )
+
+    result_count_rescheduled_lessons = cursor.fetchone()
+    assert result_count_rescheduled_lessons == (0,)
+
+    cursor.close()
